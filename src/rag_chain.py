@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
 from langchain_chroma import Chroma
 from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import PromptTemplate
 from langchain_core.runnables import RunnablePassthrough
 from langchain.chains import ConversationalRetrievalChain
 from langchain.memory import ConversationBufferMemory
@@ -12,6 +13,15 @@ from src.prompts import build_prompt
 
 load_dotenv()
 PERSIST_DIR = "chroma_db"
+
+# These can be overridden from the .env file without touching the code.
+CHAT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+TOP_K = int(os.getenv("TOP_K", "8"))      # chunks given to the model (was 4)
+FETCH_K = int(os.getenv("FETCH_K", "30"))  # candidates considered before picking TOP_K
+
+# How each retrieved chunk is shown to the model, so it can cite page numbers.
+DOCUMENT_PROMPT = PromptTemplate.from_template("[Page {page}]\n{page_content}")
+
 
 def get_embeddings():
     return GoogleGenerativeAIEmbeddings(
@@ -62,17 +72,25 @@ def load_vectorstore(collection_name="doc_qa"):
 
 def get_llm(temperature=0.2):
     return ChatGoogleGenerativeAI(
-        model="gemini-3.5-flash-lite",
+        model=CHAT_MODEL,
         google_api_key=os.environ["GOOGLE_API_KEY"],
         temperature=temperature,
     )
 
-def format_docs(docs):
-    return "\n\n".join(f"[Source: page {d.metadata.get('page', '?')}]\n{d.page_content}" for d in docs)
+def get_retriever(vectorstore, k=TOP_K):
+    """Fetch more chunks than before and use MMR so they are relevant AND varied."""
+    return vectorstore.as_retriever(
+        search_type="mmr",
+        search_kwargs={"k": k, "fetch_k": FETCH_K, "lambda_mult": 0.7},
+    )
 
-def build_rag_chain(vectorstore, persona="default"):
-    retriever = vectorstore.as_retriever(search_kwargs={"k": 4})
-    prompt = build_prompt(persona)
+def format_docs(docs):
+    return "\n\n".join(f"[Page {d.metadata.get('page', '?')}]\n{d.page_content}" for d in docs)
+
+def build_rag_chain(vectorstore):
+    """Single-question chain (no memory). Kept for evaluation scripts."""
+    retriever = get_retriever(vectorstore)
+    prompt = build_prompt().partial(chat_history="(none)")
     llm = get_llm()
     chain = (
         {"context": retriever | format_docs, "question": RunnablePassthrough()}
@@ -80,18 +98,32 @@ def build_rag_chain(vectorstore, persona="default"):
     )
     return chain, retriever
 
-def build_conversational_chain(vectorstore, persona="default"):
+def build_conversational_chain(vectorstore):
     llm = get_llm()
-    retriever = vectorstore.as_retriever(search_kwargs={"k": 4})
     memory = ConversationBufferMemory(memory_key="chat_history", return_messages=True, output_key="answer")
     chain = ConversationalRetrievalChain.from_llm(
         llm=llm,
-        retriever=retriever,
+        retriever=get_retriever(vectorstore),
         memory=memory,
         return_source_documents=True,
-        combine_docs_chain_kwargs={"prompt": build_prompt(persona, use_few_shot=False).partial(chat_history="")},
+        combine_docs_chain_kwargs={
+            "prompt": build_prompt(),
+            "document_prompt": DOCUMENT_PROMPT,
+        },
     )
     return chain, memory
+
+def as_text(content):
+    """Gemini sometimes returns the reply as a list of parts instead of a plain string."""
+    if isinstance(content, str):
+        return content
+    parts = []
+    for part in content:
+        if isinstance(part, str):
+            parts.append(part)
+        elif isinstance(part, dict) and part.get("type", "text") == "text":
+            parts.append(part.get("text", ""))
+    return "".join(parts)
 
 def generate_document_summary(chunks):
     """Produce a smart, skimmable overview of the document right after processing."""
@@ -109,4 +141,4 @@ Document excerpt:
 {sample_text}
 """
     response = llm.invoke(prompt)
-    return response.content
+    return as_text(response.content)

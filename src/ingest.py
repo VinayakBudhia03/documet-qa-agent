@@ -62,6 +62,8 @@ def _split_text(docs):
 def load_pdf(file_path, use_ocr=False):
     loader = PyPDFLoader(file_path)
     pages = loader.load()
+    for page in pages:  # PyPDFLoader counts pages from 0; make them 1-based like tables and OCR
+        page.metadata["page"] = page.metadata.get("page", 0) + 1
     chunks = _split_text(pages)
     chunks.extend(extract_table_documents(file_path))
     if use_ocr:

@@ -93,7 +93,7 @@ def reset_to_new_chat():
     st.session_state.uploader_key += 1  # forces the file_uploader widget to fully reset
 
 
-def process_document(uploaded_file, persona, use_ocr):
+def process_document(uploaded_file, use_ocr):
     ext = os.path.splitext(uploaded_file.name)[1]
     with st.spinner("Reading and indexing document..."):
         with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
@@ -102,7 +102,7 @@ def process_document(uploaded_file, persona, use_ocr):
 
         chunks = load_and_split(tmp_path, use_ocr=use_ocr)
         vectorstore, collection_name = build_vectorstore(chunks)
-        chain, memory = build_conversational_chain(vectorstore, persona=persona)
+        chain, memory = build_conversational_chain(vectorstore)
         summary = generate_document_summary(chunks)
 
         st.session_state.chain = chain
@@ -144,7 +144,7 @@ with st.sidebar:
                 if info and info["collection_name"]:
                     with st.spinner("Reconnecting to document..."):
                         vectorstore = load_vectorstore(info["collection_name"])
-                        chain, memory = build_conversational_chain(vectorstore, persona="default")
+                        chain, memory = build_conversational_chain(vectorstore)
                         st.session_state.chain = chain
                         st.session_state.vectorstore = vectorstore
                 else:
@@ -173,7 +173,6 @@ if not in_active_chat:
             "Upload a document", type=SUPPORTED_TYPES,
             key=f"uploader_{st.session_state.uploader_key}", label_visibility="collapsed",
         )
-        persona = st.selectbox("Response style", ["default", "beginner_tutor", "technical_expert"])
         use_ocr = st.checkbox(
             "Read tables/numbers from images inside the document (slower)",
             value=False,
@@ -181,7 +180,7 @@ if not in_active_chat:
         )
         if st.button("Process document", use_container_width=True, type="primary"):
             if uploaded_file:
-                process_document(uploaded_file, persona, use_ocr)
+                process_document(uploaded_file, use_ocr)
                 st.rerun()
             else:
                 st.warning("Choose a file first.")

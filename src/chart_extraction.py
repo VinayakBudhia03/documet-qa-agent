@@ -1,6 +1,6 @@
 import json
 import re
-from src.rag_chain import get_llm
+from src.rag_chain import get_llm, as_text
 
 CHART_EXTRACTION_PROMPT = """You extract numeric data for charting from the context below, based on the user's request.
 
@@ -19,7 +19,7 @@ def extract_chart_data(question, context_text):
     llm = get_llm(temperature=0)
     prompt = CHART_EXTRACTION_PROMPT.format(question=question, context=context_text)
     response = llm.invoke(prompt)
-    raw = response.content.strip()
+    raw = as_text(response.content).strip()    
     cleaned = re.sub(r"^```(json)?|```$", "", raw, flags=re.MULTILINE).strip()
     try:
         data = json.loads(cleaned)
