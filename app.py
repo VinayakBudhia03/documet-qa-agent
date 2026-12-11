@@ -6,7 +6,9 @@ import plotly.express as px
 from src.ingest import load_and_split
 from src.rag_chain import build_vectorstore, load_vectorstore, build_conversational_chain, generate_document_summary
 from src.chat_storage import init_db, create_session, save_message, get_sessions, get_session_info, get_messages, delete_session
-from src.chart_extraction import wants_chart, extract_chart_data
+from src.visuals import wants_chart, generate_visual, render_visual
+import os
+os.environ["ANONYMIZED_TELEMETRY"] = "False"
 
 st.set_page_config(page_title="Document Q&A", page_icon="▪", layout="wide")
 init_db()
@@ -195,10 +197,7 @@ else:
         with st.chat_message(msg["role"]):
             st.write(msg["content"])
             if msg.get("chart_data"):
-                df = pd.DataFrame(msg["chart_data"])
-                fig = px.bar(df, x="label", y="value", color_discrete_sequence=["#1C2333"])
-                fig.update_layout(plot_bgcolor="white", paper_bgcolor="white", font_family="Inter")
-                st.plotly_chart(fig, use_container_width=True, key=f"chart_hist_{idx}")
+                render_visual(msg["chart_data"], key=f"chart_hist_{idx}")
 
     if st.session_state.chain:
         if question := st.chat_input("Ask a question about the document"):
@@ -209,22 +208,15 @@ else:
 
             with st.chat_message("assistant"):
                 if wants_chart(question):
-                    with st.spinner("Pulling data and building a chart..."):
-                        docs = st.session_state.vectorstore.as_retriever(search_kwargs={"k": 8}).invoke(question)
-                        context_text = "\n\n".join(d.page_content for d in docs)
-                        chart_data, raw_response = extract_chart_data(question, context_text)
-
-                    if chart_data:
-                        df = pd.DataFrame(chart_data)
-                        fig = px.bar(df, x="label", y="value", color_discrete_sequence=["#1C2333"])
-                        fig.update_layout(plot_bgcolor="white", paper_bgcolor="white", font_family="Inter")
-                        st.plotly_chart(fig, use_container_width=True)
-                        answer = f"Here is a chart of {len(chart_data)} data points found in the document."
-                        st.session_state.messages.append({"role": "assistant", "content": answer, "chart_data": chart_data})
-                        save_message(st.session_state.session_id, "assistant", answer, chart_data=chart_data)
+                    with st.spinner("Creating a visual from the document..."):
+                        spec = generate_visual(question, st.session_state.vectorstore, st.session_state.doc_summary, st.session_state.messages)
+                    answer = spec.get("explanation") or "I couldn't find anything in the document that suits a chart."
+                    st.write(answer)
+                    if spec["type"] != "none":
+                        render_visual(spec, key=f"chart_new_{len(st.session_state.messages)}")
+                        st.session_state.messages.append({"role": "assistant", "content": answer, "chart_data": spec})
+                        save_message(st.session_state.session_id, "assistant", answer, chart_data=spec)
                     else:
-                        answer = "I couldn't find clear numeric data in the document to chart for that request."
-                        st.write(answer)
                         st.session_state.messages.append({"role": "assistant", "content": answer})
                         save_message(st.session_state.session_id, "assistant", answer)
                 else:
