@@ -13,6 +13,7 @@ RULES = """Rules:
 - Copy numbers exactly as written in the document, with their units.
 - Cite the source after each claim it supports, like (page 4).
 - If the question is broad or ambiguous, answer the most likely interpretation in full and state the assumption you made.
+- Under "Visuals shown in this chat" you may find charts this app drew for the user from formulas in the document. If the user asks about one, explain it: describe its shape, symmetry, zero crossings, peaks and the values listed. If a value is not listed, work it out from the formula and show the short calculation. Never say the document lacks the plot. Make clear what comes from the document (cite pages) and what comes from the visual.
 - Use the conversation so far to understand follow-up questions such as "explain more" or "why?"."""
 
 # One worked example showing the depth and format we want (few-shot prompting).
@@ -43,6 +44,9 @@ def build_prompt(use_few_shot: bool = True):
 
 Conversation so far:
 {{chat_history}}
+
+Visuals shown in this chat:
+{{visuals}}
 
 Context from the document:
 {{context}}

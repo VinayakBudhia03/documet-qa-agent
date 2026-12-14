@@ -6,7 +6,7 @@ import plotly.express as px
 from src.ingest import load_and_split
 from src.rag_chain import build_vectorstore, load_vectorstore, build_conversational_chain, generate_document_summary
 from src.chat_storage import init_db, create_session, save_message, get_sessions, get_session_info, get_messages, delete_session
-from src.visuals import wants_chart, generate_visual, render_visual
+from src.visuals import wants_chart, wants_explanation, generate_visual, render_visual
 import os
 os.environ["ANONYMIZED_TELEMETRY"] = "False"
 
@@ -146,7 +146,7 @@ with st.sidebar:
                 if info and info["collection_name"]:
                     with st.spinner("Reconnecting to document..."):
                         vectorstore = load_vectorstore(info["collection_name"])
-                        chain, memory = build_conversational_chain(vectorstore)
+                        chain, memory = build_conversational_chain(vectorstore, history=st.session_state.messages)
                         st.session_state.chain = chain
                         st.session_state.vectorstore = vectorstore
                 else:
@@ -176,9 +176,9 @@ if not in_active_chat:
             key=f"uploader_{st.session_state.uploader_key}", label_visibility="collapsed",
         )
         use_ocr = st.checkbox(
-            "Read tables/numbers from images inside the document (slower)",
-            value=False,
-            help="Enable if the document has charts, screenshots, or tables that are pictures rather than real text.",
+            "Read tables and charts with AI vision (slower, more accurate)",
+            value=True,
+            help="Reads tables and charts from the page images, so numbers in tables are more reliable. Also reads scanned pages. Turn off for a faster upload of text-only documents.",
         )
         if st.button("Process document", use_container_width=True, type="primary"):
             if uploaded_file:
@@ -191,7 +191,8 @@ else:
     st.title(get_session_info(st.session_state.session_id)["filename"] if get_session_info(st.session_state.session_id) else "Document Q&A")
 
     if st.session_state.doc_summary:
-        st.markdown(f'<div class="doc-summary">{st.session_state.doc_summary}</div>', unsafe_allow_html=True)
+        with st.expander("Document overview", expanded=True):
+            st.markdown(st.session_state.doc_summary)
 
     for idx, msg in enumerate(st.session_state.messages):
         with st.chat_message(msg["role"]):
@@ -214,19 +215,26 @@ else:
                     st.write(answer)
                     if spec["type"] != "none":
                         render_visual(spec, key=f"chart_new_{len(st.session_state.messages)}")
+                        st.session_state.chain.remember(question, answer, spec)
                         st.session_state.messages.append({"role": "assistant", "content": answer, "chart_data": spec})
                         save_message(st.session_state.session_id, "assistant", answer, chart_data=spec)
+                        if wants_explanation(question):
+                            with st.spinner("Writing the explanation..."):
+                                docs, detail_stream = st.session_state.chain.stream(
+                                    "Explain the visuals you just showed, in detail. The original request was: " + question)
+                            detail = st.write_stream(detail_stream)
+                            st.session_state.messages.append({"role": "assistant", "content": detail})
+                            save_message(st.session_state.session_id, "assistant", detail)
                     else:
                         st.session_state.messages.append({"role": "assistant", "content": answer})
                         save_message(st.session_state.session_id, "assistant", answer)
                 else:
-                    with st.spinner("Thinking..."):
-                        result = st.session_state.chain.invoke({"question": question})
-                        answer = result["answer"]
-                        st.write(answer)
-                        with st.expander("Sources used"):
-                            for doc in result.get("source_documents", []):
-                                st.caption(f"Page {doc.metadata.get('page', '?')}: {doc.page_content[:200]}...")
+                    with st.spinner("Searching the document..."):
+                        docs, answer_stream = st.session_state.chain.stream(question)
+                    answer = st.write_stream(answer_stream)
+                    with st.expander("Sources used"):
+                        for doc in docs:
+                            st.caption(f"Page {doc.metadata.get('page', '?')}: {doc.page_content[:200]}...")
                     st.session_state.messages.append({"role": "assistant", "content": answer})
                     save_message(st.session_state.session_id, "assistant", answer)
     else:

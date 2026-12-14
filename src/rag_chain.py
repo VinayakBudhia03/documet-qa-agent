@@ -5,10 +5,7 @@ from dotenv import load_dotenv
 from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
 from langchain_chroma import Chroma
 from langchain_core.output_parsers import StrOutputParser
-from langchain_core.prompts import PromptTemplate
 from langchain_core.runnables import RunnablePassthrough
-from langchain.chains import ConversationalRetrievalChain
-from langchain.memory import ConversationBufferMemory
 from src.prompts import build_prompt
 
 load_dotenv()
@@ -18,9 +15,6 @@ PERSIST_DIR = "chroma_db"
 CHAT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 TOP_K = int(os.getenv("TOP_K", "8"))      # chunks given to the model (was 4)
 FETCH_K = int(os.getenv("FETCH_K", "30"))  # candidates considered before picking TOP_K
-
-# How each retrieved chunk is shown to the model, so it can cite page numbers.
-DOCUMENT_PROMPT = PromptTemplate.from_template("[Page {page}]\n{page_content}")
 
 
 def get_embeddings():
@@ -90,7 +84,7 @@ def format_docs(docs):
 def build_rag_chain(vectorstore):
     """Single-question chain (no memory). Kept for evaluation scripts."""
     retriever = get_retriever(vectorstore)
-    prompt = build_prompt().partial(chat_history="(none)")
+    prompt = build_prompt().partial(chat_history="(none)", visuals="(none)")
     llm = get_llm()
     chain = (
         {"context": retriever | format_docs, "question": RunnablePassthrough()}
@@ -98,20 +92,99 @@ def build_rag_chain(vectorstore):
     )
     return chain, retriever
 
-def build_conversational_chain(vectorstore):
-    llm = get_llm()
-    memory = ConversationBufferMemory(memory_key="chat_history", return_messages=True, output_key="answer")
-    chain = ConversationalRetrievalChain.from_llm(
-        llm=llm,
-        retriever=get_retriever(vectorstore),
-        memory=memory,
-        return_source_documents=True,
-        combine_docs_chain_kwargs={
-            "prompt": build_prompt(),
-            "document_prompt": DOCUMENT_PROMPT,
-        },
-    )
-    return chain, memory
+MAX_VISUALS = 3        # most recent charts described to the model
+MAX_HISTORY_TURNS = 8  # earlier messages given to the model so follow-ups make sense
+
+CONDENSE_PROMPT = """Given the conversation so far and a follow-up question, rewrite the follow-up as ONE standalone question that can be understood without the conversation. Keep names, numbers and technical terms. If it is already standalone, return it unchanged. Return ONLY the question.
+
+Conversation:
+{history}
+
+Follow-up question: {question}
+
+Standalone question:"""
+
+
+def format_history(turns):
+    lines = []
+    for turn in turns:
+        who = "User" if turn["role"] == "user" else "Assistant"
+        lines.append(f"{who}: {str(turn['content'])[:1500]}")
+    return "\n".join(lines) if lines else "(none)"
+
+
+class DocChat:
+    """Answers questions about one document, keeping the conversation.
+
+    Because the history is a plain list, answers can be streamed word by word
+    and a reopened chat can pick up exactly where it left off."""
+
+    def __init__(self, vectorstore, history=None):
+        from src.visuals import describe_visual  # imported here because visuals imports this module
+        self.vectorstore = vectorstore
+        self.history = []
+        self.visuals = []  # descriptions of charts drawn in this chat
+        for m in history or []:
+            self.history.append({"role": m["role"], "content": m["content"]})
+            if m.get("chart_data"):
+                note = describe_visual(m["chart_data"])
+                if note:
+                    self.visuals.append(note)
+
+    def remember(self, question, answer, spec=None):
+        """Add a turn that did not go through stream(), such as a chart, so follow-ups can refer to it."""
+        from src.visuals import describe_visual
+        if spec:
+            note = describe_visual(spec)
+            if note:
+                self.visuals.append(note)
+        self.history.append({"role": "user", "content": question})
+        self.history.append({"role": "assistant", "content": answer})
+
+    def _standalone_question(self, question, recent):
+        if not recent:
+            return question
+        prompt = CONDENSE_PROMPT.replace("{history}", format_history(recent)).replace("{question}", question)
+        try:
+            rewritten = as_text(get_llm(temperature=0).invoke(prompt).content).strip()
+        except Exception as e:
+            print(f"Could not rewrite the question, using it as written: {e}")
+            return question
+        return rewritten or question
+
+    def stream(self, question):
+        """Return (source_documents, text_chunks). The chunks are produced as the model writes."""
+        recent = self.history[-MAX_HISTORY_TURNS:]
+        standalone = self._standalone_question(question, recent)
+        docs = get_retriever(self.vectorstore).invoke(standalone)
+        messages = build_prompt().format_messages(
+            chat_history=format_history(recent),
+            visuals="\n\n".join(self.visuals[-MAX_VISUALS:]) or "(none)",
+            context=format_docs(docs),
+            question=standalone,
+        )
+
+        def chunks():
+            parts = []
+            for chunk in get_llm().stream(messages):
+                text = as_text(chunk.content)
+                if text:
+                    parts.append(text)
+                    yield text
+            self.history.append({"role": "user", "content": question})
+            self.history.append({"role": "assistant", "content": "".join(parts)})
+
+        return docs, chunks()
+
+    def invoke(self, inputs):
+        """Non-streaming version with the same result shape as the old chain."""
+        docs, chunks = self.stream(inputs["question"])
+        return {"answer": "".join(chunks), "source_documents": docs}
+
+
+def build_conversational_chain(vectorstore, history=None):
+    return DocChat(vectorstore, history), None
+
 
 def as_text(content):
     """Gemini sometimes returns the reply as a list of parts instead of a plain string."""
@@ -124,6 +197,7 @@ def as_text(content):
         elif isinstance(part, dict) and part.get("type", "text") == "text":
             parts.append(part.get("text", ""))
     return "".join(parts)
+
 
 def generate_document_summary(chunks):
     """Produce a smart, skimmable overview of the document right after processing."""
