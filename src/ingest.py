@@ -14,6 +14,7 @@ from langchain_core.documents import Document
 # Pages that mention a table, chart or figure are read from their image; so are pages with almost no text.
 VISION_PAGE_REGEX = re.compile(r"\b(?:Table|Chart|Figure|Fig\.)\s*\d", re.I)
 SCANNED_PAGE_CHARS = 100
+_NUMERIC_WORD = re.compile(r"^[-(]?\d[\d,.]*\d?%?\)?$")
 VISION_MAX_CHARS = 1500  # keeps every chunk well inside the embedding model's input limit
 
 TABLE_PROMPT = """You are reading ONE page of a document, shown as an image. Extract its data tables and charts.
@@ -52,6 +53,16 @@ def extract_table_documents(pdf_path):
 
 
 # ---------------------------------------------------------------- vision
+
+def _needs_vision(text):
+    """A page is worth reading from its image if it names a table/chart/figure, or if it is mostly numbers
+    (statement-style tables, such as a budget, often have no 'Table 1' caption)."""
+    if VISION_PAGE_REGEX.search(text):
+        return True
+    words = text.split()
+    numbers = sum(1 for w in words if _NUMERIC_WORD.match(w))
+    return numbers >= 100 and numbers / max(1, len(words)) >= 0.25
+
 
 def _render_page_png(pdf, index, scale=2.0):
     """Render one PDF page to a base64 PNG (pypdfium2 needs no Poppler or other system tools)."""
@@ -150,7 +161,7 @@ def extract_vision_documents(pdf_path, page_texts=None):
             number = index + 1
             text = page_texts.get(number, "")
             scanned = len(text.strip()) < SCANNED_PAGE_CHARS
-            if not scanned and not VISION_PAGE_REGEX.search(text):
+            if not scanned and not _needs_vision(text):
                 continue
             try:
                 reply = _read_page_image(_render_page_png(pdf, index), SCAN_PROMPT if scanned else TABLE_PROMPT)
@@ -206,24 +217,87 @@ def load_text(file_path):
     return _split_text([doc])
 
 
+TABLE_CHUNK_CHARS = 1500   # keeps every chunk inside the embedding model's input limit
+MAX_INDEXED_ROWS = 3000    # rows made searchable one by one; the summary below always covers every row
+MAX_GROUP_VALUES = 12      # a column with at most this many different values is treated as a category
+MAX_PROFILE_LINES = 150
+_TOTAL_WORDS = {"total", "grand total", "subtotal", "sub total", "totals"}
+
+
+def _is_total_row(row):
+    return any(isinstance(v, str) and v.strip().lower() in _TOTAL_WORDS for v in row)
+
+
+def _table_profile(df, sheet_name, truncated):
+    """Exact statistics from pandas, so counts, sums and averages over the WHOLE table are not guessed from a few rows."""
+    body = df[~df.apply(lambda r: _is_total_row(r.tolist()), axis=1)]  # a spreadsheet's own 'Total' row would double count
+    lines = [f"Summary of sheet '{sheet_name}', computed exactly from all {len(body)} data rows"
+             f"{' (total rows left out)' if len(body) != len(df) else ''}:",
+             f"Columns: {', '.join(str(c) for c in df.columns)}"]
+    if truncated:
+        lines.append(f"Only the first {MAX_INDEXED_ROWS} rows are searchable one by one. This summary covers every row.")
+    numeric = [c for c in body.columns if pd.api.types.is_numeric_dtype(body[c]) and not pd.api.types.is_bool_dtype(body[c])]
+    for c in numeric:
+        v = body[c].dropna()
+        if len(v):
+            lines.append(f"- {c}: count {len(v)}, missing {len(body) - len(v)}, sum {v.sum():,.2f}, "
+                         f"mean {v.mean():,.2f}, min {v.min():,.2f}, max {v.max():,.2f}")
+    groupers = [c for c in body.columns if 2 <= body[c].nunique(dropna=True) <= MAX_GROUP_VALUES]
+    for g in groupers:
+        counts = body[g].value_counts(dropna=False)
+        lines.append(f"- Rows per {g}: " + ", ".join(f"{k} {n}" for k, n in counts.items()))
+    for g in groupers:
+        for c in numeric:
+            if c == g or len(lines) >= MAX_PROFILE_LINES:
+                continue
+            stats = body.groupby(g, dropna=True)[c].agg(["count", "sum", "mean"])
+            lines.append(f"- {c} by {g}: " + "; ".join(
+                f"{k}: n {int(r['count'])}, sum {r['sum']:,.2f}, mean {r['mean']:,.2f}" for k, r in stats.iterrows()))
+    return lines
+
+
+def _chunk_lines(header, lines, max_chars=TABLE_CHUNK_CHARS):
+    """Group lines into chunks, repeating the header line on each so every chunk stands alone."""
+    chunks, group, size = [], [], len(header)
+    for line in lines:
+        if group and size + len(line) > max_chars:
+            chunks.append("\n".join([header] + group))
+            group, size = [], len(header)
+        group.append(line)
+        size += len(line) + 1
+    if group:
+        chunks.append("\n".join([header] + group))
+    return chunks
+
+
 def load_tabular(file_path, ext):
     if ext == ".csv":
-        sheets = {"Sheet1": pd.read_csv(file_path)}
+        try:
+            sheets = {"Sheet1": pd.read_csv(file_path)}
+        except UnicodeDecodeError:
+            sheets = {"Sheet1": pd.read_csv(file_path, encoding="latin-1")}
     else:
         sheets = pd.read_excel(file_path, sheet_name=None)
 
-    chunks = []
+    docs = []
     for sheet_name, df in sheets.items():
         df = df.dropna(how="all")
-        header = list(df.columns)
-        rows_text = []
-        for _, row in df.iterrows():
-            pairs = ", ".join(f"{h}: {row[h]}" for h in header if pd.notna(row[h]))
+        if df.empty:
+            continue
+        meta = {"page": 1, "source": "table", "sheet": sheet_name}
+        columns = ", ".join(str(h) for h in df.columns)
+        truncated = len(df) > MAX_INDEXED_ROWS
+
+        row_lines = []
+        for _, row in df.head(MAX_INDEXED_ROWS).iterrows():
+            pairs = ", ".join(f"{h}: {row[h]}" for h in df.columns if pd.notna(row[h]))
             if pairs:
-                rows_text.append(pairs)
-        table_text = f"Table from sheet '{sheet_name}' with columns {', '.join(str(h) for h in header)}:\n" + "\n".join(rows_text)
-        chunks.append(Document(page_content=table_text, metadata={"page": 1, "source": "table", "sheet": sheet_name}))
-    return chunks
+                row_lines.append(pairs)
+        for text in _chunk_lines(f"Table from sheet '{sheet_name}' with columns {columns}:", row_lines):
+            docs.append(Document(page_content=text, metadata=dict(meta)))
+        for text in _chunk_lines(f"Summary of sheet '{sheet_name}':", _table_profile(df, sheet_name, truncated)):
+            docs.append(Document(page_content=text, metadata={**meta, "source": "table-summary"}))
+    return docs
 
 
 def load_and_split(file_path: str, use_ocr: bool = False):

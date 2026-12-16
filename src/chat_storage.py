@@ -1,15 +1,30 @@
-import sqlite3
 import json
+import sqlite3
 from datetime import datetime
 
 DB_PATH = "chat_history.db"
 
+
+def connect():
+    return sqlite3.connect(DB_PATH)
+
+
 def init_db():
-    conn = sqlite3.connect(DB_PATH)
+    """Create the tables, and upgrade an older database that was made before accounts existed."""
+    conn = connect()
     c = conn.cursor()
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            password_hash TEXT NOT NULL,
+            created_at TEXT
+        )
+    """)
     c.execute("""
         CREATE TABLE IF NOT EXISTS sessions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
             title TEXT,
             filename TEXT,
             collection_name TEXT,
@@ -27,54 +42,77 @@ def init_db():
             created_at TEXT
         )
     """)
+    if "user_id" not in [row[1] for row in c.execute("PRAGMA table_info(sessions)")]:
+        c.execute("ALTER TABLE sessions ADD COLUMN user_id INTEGER")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_messages_session ON messages (session_id)")
     conn.commit()
     conn.close()
 
-def create_session(title, filename=None, collection_name=None, summary=None):
-    conn = sqlite3.connect(DB_PATH)
+
+def create_session(user_id, title, filename=None, collection_name=None, summary=None):
+    conn = connect()
     c = conn.cursor()
     c.execute(
-        "INSERT INTO sessions (title, filename, collection_name, summary, created_at) VALUES (?, ?, ?, ?, ?)",
-        (title, filename, collection_name, summary, datetime.now().isoformat()),
+        "INSERT INTO sessions (user_id, title, filename, collection_name, summary, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (user_id, title, filename, collection_name, summary, datetime.now().isoformat()),
     )
     session_id = c.lastrowid
     conn.commit()
     conn.close()
     return session_id
 
-def save_message(session_id, role, content, chart_data=None):
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    chart_json = json.dumps(chart_data) if chart_data else None
-    c.execute(
-        "INSERT INTO messages (session_id, role, content, chart_data, created_at) VALUES (?, ?, ?, ?, ?)",
-        (session_id, role, content, chart_json, datetime.now().isoformat()),
-    )
-    conn.commit()
-    conn.close()
 
-def get_sessions():
-    conn = sqlite3.connect(DB_PATH)
+def _owns(c, session_id, user_id):
+    c.execute("SELECT 1 FROM sessions WHERE id = ? AND user_id = ?", (session_id, user_id))
+    return c.fetchone() is not None
+
+
+def save_message(session_id, user_id, role, content, chart_data=None):
+    conn = connect()
     c = conn.cursor()
-    c.execute("SELECT id, title, created_at FROM sessions ORDER BY created_at DESC")
+    try:
+        if not _owns(c, session_id, user_id):
+            raise PermissionError("This chat does not belong to the signed-in user.")
+        chart_json = json.dumps(chart_data) if chart_data else None
+        c.execute(
+            "INSERT INTO messages (session_id, role, content, chart_data, created_at) VALUES (?, ?, ?, ?, ?)",
+            (session_id, role, content, chart_json, datetime.now().isoformat()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_sessions(user_id):
+    conn = connect()
+    c = conn.cursor()
+    c.execute("SELECT id, title, created_at FROM sessions WHERE user_id = ? ORDER BY created_at DESC", (user_id,))
     rows = c.fetchall()
     conn.close()
     return rows
 
-def get_session_info(session_id):
-    conn = sqlite3.connect(DB_PATH)
+
+def get_session_info(session_id, user_id):
+    conn = connect()
     c = conn.cursor()
-    c.execute("SELECT filename, collection_name, summary FROM sessions WHERE id = ?", (session_id,))
+    c.execute("SELECT filename, collection_name, summary FROM sessions WHERE id = ? AND user_id = ?",
+              (session_id, user_id))
     row = c.fetchone()
     conn.close()
     if row:
         return {"filename": row[0], "collection_name": row[1], "summary": row[2]}
     return None
 
-def get_messages(session_id):
-    conn = sqlite3.connect(DB_PATH)
+
+def get_messages(session_id, user_id):
+    conn = connect()
     c = conn.cursor()
-    c.execute("SELECT role, content, chart_data FROM messages WHERE session_id = ? ORDER BY id ASC", (session_id,))
+    c.execute(
+        "SELECT m.role, m.content, m.chart_data FROM messages m JOIN sessions s ON s.id = m.session_id "
+        "WHERE m.session_id = ? AND s.user_id = ? ORDER BY m.id ASC",
+        (session_id, user_id),
+    )
     rows = c.fetchall()
     conn.close()
     messages = []
@@ -85,10 +123,19 @@ def get_messages(session_id):
         messages.append(msg)
     return messages
 
-def delete_session(session_id):
-    conn = sqlite3.connect(DB_PATH)
+
+def delete_session(session_id, user_id):
+    """Delete one of the user's chats. Returns the name of its search index so the caller can remove it too."""
+    conn = connect()
     c = conn.cursor()
-    c.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
-    c.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
-    conn.commit()
-    conn.close()
+    try:
+        c.execute("SELECT collection_name FROM sessions WHERE id = ? AND user_id = ?", (session_id, user_id))
+        row = c.fetchone()
+        if row is None:
+            return None
+        c.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+        c.execute("DELETE FROM sessions WHERE id = ? AND user_id = ?", (session_id, user_id))
+        conn.commit()
+        return row[0]
+    finally:
+        conn.close()

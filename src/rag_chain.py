@@ -64,6 +64,14 @@ def load_vectorstore(collection_name="doc_qa"):
         persist_directory=PERSIST_DIR,
     )
 
+def delete_vectorstore(collection_name):
+    """Remove a document's search index from disk (used when its chat is deleted)."""
+    try:
+        load_vectorstore(collection_name).delete_collection()
+    except Exception as e:
+        print(f"Could not remove the search index {collection_name}: {e}")
+
+
 def get_llm(temperature=0.2):
     return ChatGoogleGenerativeAI(
         model=CHAT_MODEL,
