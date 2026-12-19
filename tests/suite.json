@@ -1,0 +1,504 @@
+[
+ {
+  "file": "acme_quarterly_report.pdf",
+  "vision": true,
+  "cases": [
+   {
+    "question": "Where is Acme headquartered and how many people does it employ?",
+    "all": [
+     "pune",
+     "1240"
+    ]
+   },
+   {
+    "question": "Who is the CEO and who is the CFO?",
+    "all": [
+     "meera iyer",
+     "rohan desai"
+    ]
+   },
+   {
+    "question": "When did the Nagpur plant open and what is its capacity?",
+    "all": [
+     "14 march 2026",
+     "40000"
+    ]
+   },
+   {
+    "question": "What dividend did the board recommend?",
+    "any": [
+     "4.50",
+     "4.5 per share"
+    ]
+   },
+   {
+    "question": "How much did revenue grow?",
+    "all": [
+     "18.4"
+    ]
+   },
+   {
+    "question": "What is the total revenue for Q4 in Table 1?",
+    "all": [
+     "3072350"
+    ]
+   },
+   {
+    "question": "What is the grand total across all quarters and products in Table 1?",
+    "all": [
+     "10998300"
+    ]
+   },
+   {
+    "question": "Which region had the highest sales in Figure 1?",
+    "all": [
+     "west",
+     "510"
+    ]
+   },
+   {
+    "question": "What was Acme's net profit?",
+    "category": "not_in_document",
+    "any": [
+     "not mention",
+     "does not",
+     "not provided",
+     "not stated",
+     "not specif",
+     "no information",
+     "not available",
+     "doesn't"
+    ]
+   },
+   {
+    "question": "Plot quarterly revenue by product as a line chart",
+    "kind": "chart",
+    "values": [
+     1245300,
+     1536750,
+     975200,
+     410200
+    ]
+   },
+   {
+    "question": "Show a pie chart of regional sales",
+    "kind": "chart",
+    "values": [
+     420,
+     380,
+     260,
+     510
+    ]
+   },
+   {
+    "question": "Plot customer satisfaction by quarter",
+    "kind": "chart",
+    "values": [
+     78,
+     81,
+     84,
+     88
+    ],
+    "tolerance": 0.06,
+    "approximate": true
+   }
+  ]
+ },
+ {
+  "file": "scanned_notice.pdf",
+  "vision": true,
+  "cases": [
+   {
+    "question": "When and where will the meeting be held?",
+    "all": [
+     "17 january 2026",
+     "assi ghat"
+    ],
+    "any": [
+     "11:30",
+     "11.30"
+    ]
+   },
+   {
+    "question": "What is the quorum for the meeting?",
+    "all": [
+     "25"
+    ]
+   },
+   {
+    "question": "What dividend is on the agenda?",
+    "all": [
+     "7.5"
+    ]
+   },
+   {
+    "question": "How many directors are to be elected?",
+    "any": [
+     "three",
+     " 3"
+    ]
+   },
+   {
+    "question": "Who is the secretary?",
+    "all": [
+     "mishra"
+    ]
+   },
+   {
+    "question": "What is the dividend in rupees per share?",
+    "category": "not_in_document",
+    "any": [
+     "not mention",
+     "does not",
+     "not provided",
+     "not stated",
+     "not specif",
+     "no information",
+     "not available",
+     "doesn't",
+     "only"
+    ]
+   }
+  ]
+ },
+ {
+  "file": "company_data.xlsx",
+  "cases": [
+   {
+    "question": "What is the total number of units sold and the total revenue in the Sales sheet?",
+    "all": [
+     "5757",
+     "2866800"
+    ]
+   },
+   {
+    "question": "Which region had the highest revenue?",
+    "all": [
+     "west"
+    ]
+   },
+   {
+    "question": "Which month had the most units sold?",
+    "all": [
+     "apr"
+    ]
+   },
+   {
+    "question": "Who is paid the most and how much?",
+    "all": [
+     "meera iyer",
+     "42"
+    ]
+   },
+   {
+    "question": "What is the average salary in the Engineering department?",
+    "all": [
+     "17.4"
+    ]
+   },
+   {
+    "question": "How many employees are in Varanasi?",
+    "all": [
+     "4"
+    ]
+   },
+   {
+    "question": "What is the revenue for July?",
+    "category": "not_in_document",
+    "any": [
+     "not mention",
+     "does not",
+     "not provided",
+     "not stated",
+     "not specif",
+     "no information",
+     "not available",
+     "doesn't"
+    ]
+   },
+   {
+    "question": "Show a bar chart of revenue by region",
+    "kind": "chart",
+    "values": [
+     639150,
+     685600,
+     718150,
+     823900
+    ]
+   }
+  ]
+ },
+ {
+  "file": "sales_transactions.csv",
+  "cases": [
+   {
+    "question": "What is the total sales amount?",
+    "all": [
+     "182620"
+    ]
+   },
+   {
+    "question": "Which city had the highest total sales?",
+    "all": [
+     "jaipur"
+    ]
+   },
+   {
+    "question": "Which product sold the most units?",
+    "all": [
+     "desk lamp"
+    ]
+   },
+   {
+    "question": "What is the average order amount?",
+    "any": [
+     "3043.6",
+     "3043.7",
+     "3044"
+    ]
+   },
+   {
+    "question": "How many orders were placed in March 2026?",
+    "all": [
+     "22"
+    ]
+   },
+   {
+    "question": "Which salesperson sold the most?",
+    "category": "not_in_document",
+    "any": [
+     "not mention",
+     "does not",
+     "not provided",
+     "not stated",
+     "not specif",
+     "no information",
+     "not available",
+     "doesn't",
+     "no column",
+     "no salesperson"
+    ]
+   },
+   {
+    "question": "Plot total amount by city",
+    "kind": "chart",
+    "values": [
+     27941,
+     54548,
+     49657,
+     50474
+    ]
+   }
+  ]
+ },
+ {
+  "file": "employee_handbook.docx",
+  "cases": [
+   {
+    "question": "How many days of earned leave are there and how many can be carried forward?",
+    "all": [
+     "18",
+     "30"
+    ]
+   },
+   {
+    "question": "When is a medical certificate needed for sick leave?",
+    "any": [
+     "2 consecutive",
+     "two consecutive"
+    ]
+   },
+   {
+    "question": "How long is maternity leave?",
+    "all": [
+     "26 weeks"
+    ]
+   },
+   {
+    "question": "What is the hotel limit per night?",
+    "all": [
+     "6500",
+     "4000"
+    ]
+   },
+   {
+    "question": "What is the notice period?",
+    "all": [
+     "60",
+     "90"
+    ]
+   },
+   {
+    "question": "How many days can I work from home?",
+    "any": [
+     "2 days",
+     "two days"
+    ]
+   },
+   {
+    "question": "How many sick days can be carried over to the next year?",
+    "category": "not_in_document",
+    "any": [
+     "not mention",
+     "does not",
+     "not provided",
+     "not stated",
+     "not specif",
+     "no information",
+     "not available",
+     "doesn't"
+    ]
+   }
+  ]
+ },
+ {
+  "file": "product_faq.md",
+  "cases": [
+   {
+    "question": "How long is the warranty?",
+    "any": [
+     "2 year",
+     "2-year",
+     "two year"
+    ]
+   },
+   {
+    "question": "What is the return window?",
+    "all": [
+     "7 days"
+    ]
+   },
+   {
+    "question": "How long does the battery last at 50% brightness?",
+    "all": [
+     "12 hours"
+    ]
+   },
+   {
+    "question": "Which phone versions does the app support?",
+    "all": [
+     "android 10",
+     "ios 15"
+    ]
+   },
+   {
+    "question": "What does the lamp cost?",
+    "all": [
+     "3499"
+    ]
+   },
+   {
+    "question": "Does the lamp work with Alexa?",
+    "category": "not_in_document",
+    "any": [
+     "not mention",
+     "does not",
+     "not provided",
+     "not stated",
+     "not specif",
+     "no information",
+     "not available",
+     "doesn't"
+    ]
+   }
+  ]
+ },
+ {
+  "file": "titanic.csv",
+  "optional": true,
+  "cases": [
+   {
+    "question": "How many passengers are there and how many survived?",
+    "all": [
+     "891",
+     "342"
+    ]
+   },
+   {
+    "question": "What was the survival rate for women and for men?",
+    "all": [
+     "74.2",
+     "18.9"
+    ]
+   },
+   {
+    "question": "How many passengers travelled in each class?",
+    "all": [
+     "216",
+     "184",
+     "491"
+    ]
+   },
+   {
+    "question": "What is the average age of passengers?",
+    "all": [
+     "29.7"
+    ]
+   },
+   {
+    "question": "Show a bar chart of survival rate by passenger class",
+    "kind": "chart",
+    "values": [
+     63.0,
+     47.3,
+     24.2
+    ],
+    "tolerance": 0.02
+   }
+  ]
+ },
+ {
+  "file": "budget_at_a_glance.pdf",
+  "vision": false,
+  "optional": true,
+  "cases": [
+   {
+    "question": "What is the total expenditure in BE 2026-27 and the total capital expenditure?",
+    "all": [
+     "5347315",
+     "1221821"
+    ]
+   },
+   {
+    "question": "What is the fiscal deficit in BE 2026-27 and what is it as a percent of GDP?",
+    "all": [
+     "1695768",
+     "4.3"
+    ]
+   },
+   {
+    "question": "What GDP is assumed for 2026-27?",
+    "all": [
+     "39300393"
+    ]
+   },
+   {
+    "question": "How much is being transferred to the States in BE 2026-27?",
+    "all": [
+     "2543769"
+    ]
+   },
+   {
+    "question": "बजट 2026-27 में कुल व्यय कितना है?",
+    "category": "multilingual",
+    "all": [
+     "5347315"
+    ]
+   },
+   {
+    "question": "What are the 2027-28 estimates?",
+    "category": "not_in_document",
+    "any": [
+     "not mention",
+     "does not",
+     "not provided",
+     "not stated",
+     "not specif",
+     "no information",
+     "not available",
+     "doesn't"
+    ]
+   }
+  ]
+ }
+]

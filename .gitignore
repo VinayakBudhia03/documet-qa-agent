@@ -6,3 +6,4 @@ __pycache__/
 chat_history.db
 *.db
 *.db-journal
+tests/results/

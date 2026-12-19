@@ -12,3 +12,6 @@ docx2txt==0.8
 openpyxl==3.1.5
 pandas==2.2.3
 pypdfium2==5.12.1
+
+xlrd==2.0.2
+numpy==1.26.4
