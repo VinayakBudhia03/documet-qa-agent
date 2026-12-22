@@ -5,14 +5,29 @@ import streamlit as st
 
 from src.auth import authenticate, create_user
 from src.chat_storage import (create_session, delete_session, get_messages, get_session_info,
-                              get_sessions, init_db, save_message)
+                              get_sessions, init_db, save_message, used_collection_names)
 from src.ingest import load_and_split
-from src.rag_chain import (build_conversational_chain, build_vectorstore, delete_vectorstore,
+from src.rag_chain import (build_conversational_chain, build_vectorstore, cleanup_indexes, delete_vectorstore,
                            generate_document_summary, load_vectorstore)
 from src.visuals import generate_visual, render_visual, wants_chart, wants_explanation
 
 st.set_page_config(page_title="Document Q&A", page_icon="\U0001F4C4", layout="wide")
 init_db()
+
+
+@st.cache_resource
+def startup_cleanup():
+    """Once per server start: remove search indexes that no saved chat uses (and files Windows left behind)."""
+    try:
+        collections, folders = cleanup_indexes(used_collection_names())
+        if collections or folders:
+            print(f"Cleaned up {collections} unused search index(es) and {folders} leftover folder(s).")
+    except Exception as e:
+        print(f"Index cleanup failed: {e}")
+    return True
+
+
+startup_cleanup()
 
 st.markdown("""
 <style>

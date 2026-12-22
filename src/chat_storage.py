@@ -139,3 +139,12 @@ def delete_session(session_id, user_id):
         return row[0]
     finally:
         conn.close()
+
+
+def used_collection_names():
+    """Names of every search index that a saved chat still uses (all users)."""
+    conn = connect()
+    try:
+        return {row[0] for row in conn.execute("SELECT collection_name FROM sessions WHERE collection_name IS NOT NULL")}
+    finally:
+        conn.close()

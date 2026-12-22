@@ -65,11 +65,57 @@ def load_vectorstore(collection_name="doc_qa"):
     )
 
 def delete_vectorstore(collection_name):
-    """Remove a document's search index from disk (used when its chat is deleted)."""
+    """Remove a document's search index (used when its chat is deleted). On Windows, Chroma can fail to delete
+    the files while the program is running; cleanup_indexes() removes what is left the next time the app starts."""
     try:
         load_vectorstore(collection_name).delete_collection()
     except Exception as e:
-        print(f"Could not remove the search index {collection_name}: {e}")
+        print(f"Could not fully remove the search index {collection_name} now (it is cleaned up at the next start): {e}")
+
+
+def cleanup_indexes(used_names, min_age_seconds=600):
+    """Remove search indexes that no saved chat uses: whole collections, and index folders left behind on disk.
+    Run once when the app starts (never while someone is uploading). Returns (collections, folders) removed."""
+    import shutil
+    import sqlite3
+    import time
+    import uuid
+    from pathlib import Path
+
+    import chromadb
+
+    root = Path(PERSIST_DIR)
+    if not (root / "chroma.sqlite3").exists():
+        return 0, 0
+    removed_collections = removed_folders = 0
+    try:
+        client = chromadb.PersistentClient(path=str(root))
+        for item in client.list_collections():
+            name = getattr(item, "name", item)
+            if name not in used_names:
+                try:
+                    client.delete_collection(name)
+                    removed_collections += 1
+                except Exception as e:
+                    print(f"Could not remove the unused index {name}: {e}")
+    except Exception as e:
+        print(f"Index cleanup skipped: {e}")
+    try:
+        conn = sqlite3.connect(f"file:{root / 'chroma.sqlite3'}?mode=ro", uri=True)
+        live = {row[0] for row in conn.execute("SELECT id FROM segments")}
+        conn.close()
+    except Exception as e:
+        print(f"Folder cleanup skipped: {e}")
+        return removed_collections, removed_folders
+    for folder in root.iterdir():
+        try:
+            uuid.UUID(folder.name)
+        except ValueError:
+            continue
+        if folder.is_dir() and folder.name not in live and time.time() - folder.stat().st_mtime >= min_age_seconds:
+            shutil.rmtree(folder, ignore_errors=True)
+            removed_folders += not folder.exists()
+    return removed_collections, removed_folders
 
 
 def get_llm(temperature=0.2):
@@ -81,9 +127,16 @@ def get_llm(temperature=0.2):
 
 def get_retriever(vectorstore, k=TOP_K):
     """Fetch more chunks than before and use MMR so they are relevant AND varied."""
+    fetch_k = FETCH_K
+    try:  # a small document has fewer chunks than we would ask for
+        total = vectorstore._collection.count()
+        if total:
+            k, fetch_k = min(k, total), min(FETCH_K, total)
+    except Exception:
+        pass
     return vectorstore.as_retriever(
         search_type="mmr",
-        search_kwargs={"k": k, "fetch_k": FETCH_K, "lambda_mult": 0.7},
+        search_kwargs={"k": k, "fetch_k": fetch_k, "lambda_mult": 0.7},
     )
 
 def format_docs(docs):

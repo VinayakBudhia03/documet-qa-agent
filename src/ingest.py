@@ -228,6 +228,35 @@ def _is_total_row(row):
     return any(isinstance(v, str) and v.strip().lower() in _TOTAL_WORDS for v in row)
 
 
+def _fmt(value):
+    """Enough digits to be useful: 0.742 stays 0.742, 29.699 becomes 29.7, 1234.5 becomes 1,234.50."""
+    return f"{value:,.2f}" if abs(value) >= 100 else f"{value:.4g}"
+
+
+def _is_binary(values):
+    return len(values) > 0 and set(values.unique()) <= {0, 1}
+
+
+def _date_columns(body):
+    """Columns holding dates (real dates, or text that is at least 90% parseable as dates)."""
+    import warnings
+    found = {}
+    for c in body.columns:
+        s = body[c]
+        if pd.api.types.is_datetime64_any_dtype(s):
+            found[c] = s
+        elif s.dtype == object:
+            text = s.dropna().astype(str)
+            if text.empty or not text.str.contains(r"\d").all():
+                continue
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                parsed = pd.to_datetime(s, errors="coerce")
+            if parsed.notna().mean() >= 0.9:
+                found[c] = parsed
+    return found
+
+
 def _table_profile(df, sheet_name, truncated):
     """Exact statistics from pandas, so counts, sums and averages over the WHOLE table are not guessed from a few rows."""
     body = df[~df.apply(lambda r: _is_total_row(r.tolist()), axis=1)]  # a spreadsheet's own 'Total' row would double count
@@ -237,11 +266,34 @@ def _table_profile(df, sheet_name, truncated):
     if truncated:
         lines.append(f"Only the first {MAX_INDEXED_ROWS} rows are searchable one by one. This summary covers every row.")
     numeric = [c for c in body.columns if pd.api.types.is_numeric_dtype(body[c]) and not pd.api.types.is_bool_dtype(body[c])]
+    binary = {c for c in numeric if _is_binary(body[c].dropna())}
     for c in numeric:
         v = body[c].dropna()
         if len(v):
+            extra = f", {v.mean() * 100:.1f}% are 1" if c in binary else ""
             lines.append(f"- {c}: count {len(v)}, missing {len(body) - len(v)}, sum {v.sum():,.2f}, "
-                         f"mean {v.mean():,.2f}, min {v.min():,.2f}, max {v.max():,.2f}")
+                         f"mean {_fmt(v.mean())}, min {_fmt(v.min())}, max {_fmt(v.max())}{extra}")
+
+    # dates: counts (and sums) per month / per year, so "how many in March" is exact
+    for c, dates in _date_columns(body).items():
+        valid = dates.notna()
+        if valid.sum() < 2:
+            continue
+        lo, hi = dates[valid].min(), dates[valid].max()
+        lines.append(f"- Dates in {c}: from {lo:%Y-%m-%d} to {hi:%Y-%m-%d}")
+        months = dates.dt.strftime("%Y-%m")
+        years = dates.dt.strftime("%Y")
+        if (hi.year - lo.year) * 12 + hi.month - lo.month + 1 <= 36:  # per-month lines only for a span of up to 3 years
+            lines.append(f"- Rows per month of {c}: " + ", ".join(f"{k} {n}" for k, n in months[valid].value_counts().sort_index().items()))
+            for n_col in numeric[:6]:
+                if n_col == c:
+                    continue
+                stats = body.loc[valid].groupby(months[valid])[n_col].agg(["count", "sum", "mean"])
+                lines.append(f"- {n_col} by month of {c}: " + "; ".join(
+                    f"{k}: n {int(r['count'])}, sum {r['sum']:,.2f}, mean {_fmt(r['mean'])}" for k, r in stats.iterrows()))
+        if years[valid].nunique() > 1:
+            lines.append(f"- Rows per year of {c}: " + ", ".join(f"{k} {n}" for k, n in years[valid].value_counts().sort_index().items()))
+
     groupers = [c for c in body.columns if 2 <= body[c].nunique(dropna=True) <= MAX_GROUP_VALUES]
     for g in groupers:
         counts = body[g].value_counts(dropna=False)
@@ -251,8 +303,10 @@ def _table_profile(df, sheet_name, truncated):
             if c == g or len(lines) >= MAX_PROFILE_LINES:
                 continue
             stats = body.groupby(g, dropna=True)[c].agg(["count", "sum", "mean"])
+            rate = (lambda m: f", rate {m * 100:.1f}%") if c in binary else (lambda m: "")
             lines.append(f"- {c} by {g}: " + "; ".join(
-                f"{k}: n {int(r['count'])}, sum {r['sum']:,.2f}, mean {r['mean']:,.2f}" for k, r in stats.iterrows()))
+                f"{k}: n {int(r['count'])}, sum {r['sum']:,.2f}, mean {_fmt(r['mean'])}{rate(r['mean'])}"
+                for k, r in stats.iterrows()))
     return lines
 
 

@@ -14,7 +14,8 @@ from datetime import datetime
 from pathlib import Path
 
 from src.ingest import load_and_split
-from src.rag_chain import DocChat, build_vectorstore, delete_vectorstore
+from src.chat_storage import used_collection_names
+from src.rag_chain import DocChat, build_vectorstore, cleanup_indexes, delete_vectorstore
 from src.visuals import generate_visual
 
 DEFAULT_DOCS = Path.home() / "Documents" / "test-docs" / "test_pack"
@@ -70,6 +71,7 @@ def check_chart(spec, case):
     if spec.get("type") == "none":
         return False, ["no chart was made: " + spec.get("explanation", "")[:120]]
     problems, numbers = [], spec_numbers(spec)
+    numbers += [n * 100 for n in numbers if 0 < abs(n) <= 1]  # a rate may be shown as 0.63 or as 63%
     tolerance = case.get("tolerance", 0.005)
     for wanted in case.get("values", []):
         if not any(abs(n - wanted) <= tolerance * abs(wanted) for n in numbers):
@@ -146,6 +148,11 @@ def main():
         print("\nNothing was tested. Check the --docs folder.")
         return
     summarise(results)
+    try:  # remove indexes Windows could not delete while this ran (never touches a saved chat's index)
+        removed = cleanup_indexes(used_collection_names(), min_age_seconds=0)
+        print(f"\nCleaned up {removed[0]} index(es) and {removed[1]} folder(s) left behind by the test run.")
+    except Exception as e:
+        print(f"\nIndex cleanup skipped: {e}")
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     out = RESULTS_DIR / f"eval_{datetime.now():%Y%m%d_%H%M}.json"
     out.write_text(json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8")
