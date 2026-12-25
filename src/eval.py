@@ -3,8 +3,10 @@
 It uses the same code as the chat (DocChat for answers, generate_visual for charts), so the score
 describes the app a user actually gets. Each document is indexed fresh, tested, then its index is deleted.
 
-    .\\venv\\Scripts\\python.exe -m src.eval --docs C:\\Users\\budhi\\Documents\\test-docs\\test_pack
-    .\\venv\\Scripts\\python.exe -m src.eval --only acme --no-vision
+    python -m src.eval                      # all documents found in tests/docs
+    python -m src.eval --only acme          # just one document
+    python -m src.eval --no-vision          # faster: skip reading PDF pages as images
+    python -m src.eval --docs path/to/docs  # use another folder
 """
 import argparse
 import json
@@ -18,9 +20,18 @@ from src.chat_storage import used_collection_names
 from src.rag_chain import DocChat, build_vectorstore, cleanup_indexes, delete_vectorstore
 from src.visuals import generate_visual
 
-DEFAULT_DOCS = Path.home() / "Documents" / "test-docs" / "test_pack"
+DEFAULT_DOCS = Path("tests/docs")  # the test documents; see tests/docs/ANSWER_KEY.md
 DEFAULT_SUITE = Path("tests/suite.json")
 RESULTS_DIR = Path("tests/results")
+
+
+# Many ways to say "the document does not contain this". A "not_in_document" case passes with any of them.
+ABSENCE_PHRASES = [
+    "not mention", "no mention", "not mentioned", "not provided", "not stated", "not specif", "no information",
+    "not available", "does not say", "doesn't say", "does not contain", "doesn't contain", "doesn't mention",
+    "does not include", "doesn't include", "nothing about", "not covered", "no details", "does not provide",
+    "doesn't provide", "no data", "cannot find", "can't find", "not found in", "isn't mentioned", "isn't stated",
+]
 
 
 def normalise(text):
@@ -32,6 +43,9 @@ def check_answer(answer, case):
     """A case lists text the answer must contain ("all"), text of which at least one must appear ("any"),
     and text it must not contain ("none")."""
     text, problems = normalise(answer), []
+    if case.get("category") == "not_in_document":
+        said_absent = any(p in text for p in ABSENCE_PHRASES) or any(normalise(t) in text for t in case.get("any", []))
+        return said_absent, [] if said_absent else ["did not say the information is missing from the document"]
     for token in case.get("all", []):
         if normalise(token) not in text:
             problems.append(f"missing '{token}'")
@@ -88,7 +102,7 @@ def run_document(entry, docs_dir, use_vision):
         return None
     print(f"\n== {entry['file']} ({len(entry['cases'])} cases)")
     chunks = load_and_split(str(path), use_ocr=use_vision and entry.get("vision", True))
-    vectorstore, collection = build_vectorstore(chunks, pause_between_batches=3)
+    vectorstore, collection = build_vectorstore(chunks)
     results = []
     try:
         for case in entry["cases"]:

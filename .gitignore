@@ -7,3 +7,7 @@ chat_history.db
 *.db
 *.db-journal
 tests/results/
+
+.vscode/
+tests/docs/titanic.csv
+tests/docs/budget_at_a_glance.pdf

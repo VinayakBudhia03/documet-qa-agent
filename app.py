@@ -182,18 +182,26 @@ def process_document(uploaded_file, use_ocr):
     ext = os.path.splitext(uploaded_file.name)[1]
     tmp_path = None
     try:
-        with st.spinner("Reading and indexing document... (documents with many tables take longer)"):
+        progress = st.progress(0.0, text="Reading the document... (pages with tables are read from images, which takes longer)")
+        with st.spinner("Reading and indexing document..."):
             with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
                 tmp.write(uploaded_file.read())
                 tmp_path = tmp.name
             chunks = load_and_split(tmp_path, use_ocr=use_ocr)
-            vectorstore, collection_name = build_vectorstore(chunks)
+
+            def show_progress(done, total):
+                progress.progress(min(0.95, 0.1 + 0.85 * done / max(total, 1)),
+                                  text=f"Indexing the document: {done} of {total} parts. Large documents wait for the free-tier limit.")
+
+            progress.progress(0.1, text=f"Indexing {len(chunks)} parts of the document...")
+            vectorstore, collection_name = build_vectorstore(chunks, on_progress=show_progress)
             chain, _ = build_conversational_chain(vectorstore)
             try:
                 summary = generate_document_summary(chunks)
             except Exception as e:  # the overview is nice to have, not essential
                 print(f"Could not write the overview: {e}")
                 summary = ""
+        progress.empty()
         st.session_state.chain = chain
         st.session_state.vectorstore = vectorstore
         st.session_state.messages = []

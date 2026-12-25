@@ -1,6 +1,8 @@
 import os
+import re
 import time
 import uuid
+from collections import deque
 from dotenv import load_dotenv
 from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
 from langchain_chroma import Chroma
@@ -15,6 +17,11 @@ PERSIST_DIR = "chroma_db"
 CHAT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 TOP_K = int(os.getenv("TOP_K", "8"))      # chunks given to the model (was 4)
 FETCH_K = int(os.getenv("FETCH_K", "30"))  # candidates considered before picking TOP_K
+# Input tokens per minute we allow ourselves when indexing. The free tier limits this per project; the app starts
+# here, learns a lower number if the API still says "too fast", and remembers it. Set EMBED_TOKENS_PER_MIN in
+# .env to match the limit shown for your key at https://aistudio.google.com/rate-limit
+EMBED_TOKENS_PER_MIN = int(os.getenv("EMBED_TOKENS_PER_MIN", "28000"))
+_learned_budget = None
 
 
 def get_embeddings():
@@ -23,7 +30,21 @@ def get_embeddings():
         google_api_key=os.environ["GOOGLE_API_KEY"],
     )
 
-def build_vectorstore(chunks, collection_name=None, batch_size=10, pause_between_batches=8):
+def estimate_tokens(texts):
+    """Rough token count, only used to pace requests (numbers use many tokens, so be generous)."""
+    return int(sum(len(t) for t in texts) / 2.8) + 1
+
+
+def _retry_delay(error_text):
+    """Seconds the API asks us to wait ("retry in 27.5s"), plus a margin, or None."""
+    found = re.search(r"retry in ([\d.]+)\s*s", error_text) or re.search(r"seconds:\s*(\d+)", error_text)
+    return float(found.group(1)) + 2 if found else None
+
+
+def build_vectorstore(chunks, collection_name=None, batch_size=10, pause_between_batches=0, on_progress=None):
+    """Embed the chunks into a new search index, staying under the per-minute token limit.
+    on_progress(done, total) is called after every batch (used for the progress bar)."""
+    global _learned_budget
     if collection_name is None:
         collection_name = f"doc_{uuid.uuid4().hex[:8]}"
     embeddings = get_embeddings()
@@ -34,24 +55,41 @@ def build_vectorstore(chunks, collection_name=None, batch_size=10, pause_between
         persist_directory=PERSIST_DIR,
     )
 
-    total_batches = (len(chunks) + batch_size - 1) // batch_size
-    for batch_num, i in enumerate(range(0, len(chunks), batch_size), start=1):
-        batch = chunks[i:i + batch_size]
+    budget = _learned_budget or EMBED_TOKENS_PER_MIN
+    window = deque()  # (time, tokens) of what was sent during the last minute
+    total = len(chunks)
+    for start in range(0, total, batch_size):
+        batch = chunks[start:start + batch_size]
+        tokens = estimate_tokens([c.page_content for c in batch])
         attempts = 0
         while True:
+            now = time.time()
+            while window and now - window[0][0] >= 60:
+                window.popleft()
+            used = sum(t for _, t in window)
+            if window and used + tokens > budget:  # would go over: wait until the oldest batch leaves the minute
+                time.sleep(60 - (now - window[0][0]) + 0.5)
+                continue
             try:
                 vectorstore.add_documents(batch)
-                print(f"Embedded batch {batch_num}/{total_batches}")
+                window.append((time.time(), tokens))
                 break
             except Exception as e:
                 attempts += 1
-                if "429" in str(e) and attempts < 5:
-                    wait_time = 30 * attempts
-                    print(f"Rate limited on batch {batch_num}, waiting {wait_time}s (retry {attempts}/4)...")
-                    time.sleep(wait_time)
+                if "429" in str(e) and attempts < 6:
+                    if used > 0:  # what got through in the last minute shows roughly where the real limit is
+                        budget = _learned_budget = max(2 * tokens, int(used * 0.9))
+                    wait = _retry_delay(str(e)) or 65
+                    print(f"Rate limited after {start + len(batch)} of {total} parts, waiting {wait:.0f}s "
+                          f"(pace now {budget} tokens/min)...")
+                    time.sleep(wait)
                     continue
                 raise
-        if batch_num < total_batches:
+        done = min(start + batch_size, total)
+        print(f"Embedded {done}/{total}")
+        if on_progress:
+            on_progress(done, total)
+        if pause_between_batches and done < total:
             time.sleep(pause_between_batches)
 
     return vectorstore, collection_name
